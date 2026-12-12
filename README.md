@@ -112,7 +112,7 @@ If you do not have `hf`, `flare` itself comes with a `download` function:
 $ flare download hiroshiya/GLM-5.3-Flash-HYPERFLARE-GB10-TP2
 ```
 
-`flare` (running on a GB10 system) will automatically pull the `gb10` branch from this huggingface repository. If error occurs, try `flare download hiroshiya/GLM-5.3-Flash-HYPERFLARE-GB10-TP2@gb10`.
+`flare` (running on a GB10 system) will automatically pull the `gb10` branch from this huggingface repository. If an error occurs, try `flare download hiroshiya/GLM-5.3-Flash-HYPERFLARE-GB10-TP2@gb10`.
 
 >[!IMPORTANT]
 >`flare` can only serve a core that's properly exported via `ignition`, meaning that you cannot use `flare` to directly serve the original `nvidia/GLM-5.3-Flash-FP4-Local` checkpoints. That said, the original checkpoints are not needed to serve this Hyperflare package.
@@ -380,7 +380,7 @@ $ flare run /path/to/your/output.safetensors \
 ```
 If you have two more worker nodes, adjust `--rank <N>` accordingly.
 
-If you are not using a shared storage for holding the `output.safetensors`, you can drop `/path/to/your/output.safetensors` and let `flare` do the head-to-worker copy for you. If you didn't pack your core, you **have to drop the model path** and let `flare` copy the necessary files for your worker node:
+If you are not using shared storage for holding the `output.safetensors`, you can drop `/path/to/your/output.safetensors` and let `flare` do the head-to-worker copy for you. If you didn't pack your core, you **have to drop the model path** and let `flare` copy the necessary files for your worker node:
 ```console
 $ flare run \
     --publisher-keys /path/to/your/publisher.json \
@@ -395,9 +395,9 @@ When serving for the first time, `flare` will ask you if you trust the publisher
 If you want to publish your exported core, don't forget to include the `publisher.json` file in your repository.
 
 ### Caveats
-For a TP=2 setup, after `ignition export`, both the head and the worker node will have their export cache stored at `~/.cache/flare` by default. The head node will cache the whole model, while the worker node will cache roughly half the model (`rank-1` part). This is a good design, but it seems that the worker node `flare` does not know how to utilize `ignition` cache. No matter how I tried to execute `flare run` on my worker node, `flare` would always pull the `rank-1` part from the `rank-0` node, despite the existence of `ignition` cache. It will take some for `flare` to complete the "copying", but should not cost extra storage space, since the copied weights are essentially hard links to the export cache.
+For a TP=2 setup, after `ignition export`, both the head and the worker node will have their export cache stored at `~/.cache/flare` by default. The head node will cache the whole model, while the worker node will cache roughly half the model (`rank-1` part). This is a good design, but it seems that the worker node `flare` does not know how to utilize `ignition` cache. No matter how I tried to execute `flare run` on my worker node, `flare` would always pull the `rank-1` part from the `rank-0` node, despite the existence of `ignition` cache. It will take some time for `flare` to complete the "copying", but should not cost extra storage space, since the copied weights are essentially hard links to the export cache.
 
-Besides, when the exported core is not in packed form but in directory form, even if the entire package is stored at the same location on both nodes, `flare run /path/to/model` on worker node will still pull the `rank-1` part from the `rank-0` node. Even worse, if one specifies the model path, it seems that the worker node `flare` will assign a `MODEL@VERSION` to the pulled cache based on the finish time of head-to-worker copy, meaning that there will be a "version mismatch" and `flare` will refuse to serve. Hence, it's mentioned in the [Reproduction -> Serve](#serve-1) that one should drop the model path completely and avoid copying the package manually if the core is not packed.
+Besides, when the exported core is not in packed form but in directory form, even if the entire package is stored at the same location on both nodes, `flare run /path/to/model` on the worker node will still pull the `rank-1` part from the `rank-0` node. Even worse, if one specifies the model path, it seems that the worker node `flare` will assign a `MODEL@VERSION` to the pulled cache based on the finish time of head-to-worker copy, meaning that there will be a "version mismatch" and `flare` will refuse to serve. Hence, it's mentioned in the [Reproduction -> Serve](#serve-1) that one should drop the model path completely and avoid copying the package manually if the core is not packed.
 
 TP=4 export and serving behavior is not verified, but will likely behave the same.
 
