@@ -19,7 +19,7 @@ base_model: nvidia/GLM-5.3-Flash-FP4-Local
 
 # GLM-5.3-Flash FP4 HYPERFLARE — TP2, GB10
 
-A prepared [Hyperflare](https://github.com/NVIDIA/hyperflare-inference) (at `1a53275`) runtime
+A prepared [Hyperflare](https://github.com/NVIDIA/hyperflare-inference) (at `0f1a46ab`) runtime
 package for **GLM-5.3-Flash** running across two **DGX Sparks** (GB10 / SM121), and a detailed guide on how to serve/reproduce it. The base checkpoint for the model is
 [`nvidia/GLM-5.3-Flash-FP4-Local`](https://huggingface.co/nvidia/GLM-5.3-Flash-FP4-Local)
 at `76348ddb`. This package can be served with vision support, a full **1,048,576-token** context, and around **4.5 million KV tokens**.
@@ -40,9 +40,9 @@ If you are still interested after browsing that, here are some additional reason
 ## How to serve
 
 If you just want to download this package and serve it, here are the prerequisites:
-1. A relatively new pair of `rustc` and `cargo`.
+1. A relatively new pair of `rustc` and `cargo` (if you want to build `flare` from source).
 2. Two DGX Sparks (FE or variants) connected via ConnectX7. For this package, tensor parallel cannot be set to 4; if you need TP=4, you must export your own package (see [Reproduction](#reproduction)).
-3. At least ~185 GiB of available storage space: `hyperflare` needs about 10 GiB to compile, and this package is about 181 GiB.
+3. At least ~185 GiB of available storage space: `flare` needs about 10 GiB to compile, and this package is about 181 GiB.
 4. A way to download large files from huggingface.
 5. Working Nvidia driver (R580 or later) on both nodes.
 
@@ -58,7 +58,7 @@ If you just want to download this package and serve it, here are the prerequisit
 | default output limit | remaining context                |
 | vocabulary           | 154,880                          |
 | cache histories      | continuation state, paged latent |
-| speculation          | mtp · widths 1, 2, 3, 4, 5, 6    |
+| speculation          | mtp · widths 1, 2, 4, 6          |
 
 > [!IMPORTANT]
 > You cannot freely modify the properties of this packaged runtime. For example, the `--mtp-draft-tokens` was set to 5 during the export, meaning that `flare` cannot use more than 5 speculative tokens when serving this package. The same applies to the concurrency and prefill chunk properties. If you want to adjust the model properties, you have to export your own package. See [Reproduction](#reproduction).
@@ -70,6 +70,9 @@ If you have not done so, connect your DGX Sparks with a QSFP-56 cable to utilize
 > CUDA runtime and NCCL are not required for serving. `flare`'s cross-node parallelism runs directly on RoCE.
 
 ### Obtain `flare`
+
+You can obtain the latest release from [here](https://github.com/NVIDIA/hyperflare-inference/releases). However, Hyperflare is evolving rapidly, and there may be breaking changes between releases. If the latest release does not work for you, you may compile a known working version from source.
+
 Install the following build dependencies on both nodes:
 ```console
 # apt install build-essential cmake ninja-build pkg-config protobuf-compiler libssl-dev python3-dev liburing-dev libibverbs-dev
@@ -83,7 +86,7 @@ Then, on one node:
 ```console
 $ git clone https://github.com/NVIDIA/hyperflare-inference
 $ cd hyperflare-inference
-$ # git checkout 1a53275 # in case a breaking change happens
+$ git checkout 0f1a46ab # in case a breaking change happens
 $ cargo build --release --manifest-path flare-cli/Cargo.toml
 ```
 After a successful compilation, the `flare` executable binary will be generated in `hyperflare-inference/flare-cli/target/release/`. You can either compile from source again on your second node, or simply copy the executable binary over there if both nodes are running the same Linux distribution.
@@ -95,24 +98,36 @@ After a successful compilation, the `flare` executable binary will be generated 
 If you have the `hf` CLI tool:
 ```console
 $ hf download hiroshiya/GLM-5.3-Flash-HYPERFLARE-GB10-TP2 \
+    --revision gb10 \
     --local-dir /your/desired/path/
 ```
 I'm not sure if `flare` automatically detects the default huggingface cache directory, hence the `--local-dir`.
 
-If you do not have `hf`, `flare` itself comes with a `download` function. You can read on how to use it either by running `flare download -h` or referring to the [documentation](https://github.com/NVIDIA/hyperflare-inference/blob/main/docs/cli-design.md#downloading-published-cores).
+>[!IMPORTANT]
+>You have to specify `--revision` because the main branch of this repo does not include the model.
+
+If you do not have `hf`, `flare` itself comes with a `download` function:
+
+```console
+$ flare download hiroshiya/GLM-5.3-Flash-HYPERFLARE-GB10-TP2
+```
+
+`flare` (running on a GB10 system) will automatically pull the `gb10` branch from this huggingface repository. If error occurs, try `flare download hiroshiya/GLM-5.3-Flash-HYPERFLARE-GB10-TP2@gb10`.
 
 >[!IMPORTANT]
->`flare` can only serve a core that's properly exported via `ignition`, meaning that you cannot use `flare` to directly serve the original `nvidia/GLM-5.3-Flash-FP4-Local` checkpoints. That said, the original checkpoints are not needed to serve this hyperflare package.
+>`flare` can only serve a core that's properly exported via `ignition`, meaning that you cannot use `flare` to directly serve the original `nvidia/GLM-5.3-Flash-FP4-Local` checkpoints. That said, the original checkpoints are not needed to serve this Hyperflare package.
+
+It's recommended to only download the full weights on your head node. The worker node only needs its portion of the weights, so for a TP=2 setup, the worker node only needs roughly half of the weights, and `flare` will copy the necessary weights to your worker node automatically.
 
 ### Package structure
 ```
-GLM-5.3-Flash-HYPERFLARE-GB10-TP2
-├── BENCH.md
-├── glm-5.3-flash-hyperflare-gb10-tp2.safetensors
-├── publisher.json
-└── README.md
+GLM-5.3-Flash-HYPERFLARE-GB10-TP2@gb10
+├── deployments
+├── model.safetensors
+├── weights
+└── publisher.json
 ```
-`glm-5.3-flash-hyperflare-gb10-tp2.safetensors` is the packaged hyperflare runtime (yes, a single file), and `publisher.json` is the publisher key. When serving the model for the first time, you will have to trust the publisher first, or `flare` will refuse to serve the model.
+`deployments/` and `weights/` contain the kernel and the weights of the Hyperflare runtime, and `publisher.json` is the publisher key. When serving the model for the first time, you will have to trust the publisher first, or `flare` will refuse to serve the model.
 
 ### Serve
 Start the head node:
@@ -121,8 +136,8 @@ $ export HEAD_IP=       # IP address of your head node
 $ export HEAD_PORT=     # which port to use for head-worker communication
 $ export SERVER_IP=     # IP address of your serving address
 $ export SERVER_PORT=   # Port of your serving address
-$ export MODEL_PATH=    # /path/to/GLM-5.3-Flash-HYPERFLARE-GB10-TP2
-$ flare run $MODEL_PATH/glm-5.3-flash-hyperflare-gb10-tp2.safetensors \
+$ export MODEL_PATH=    # /path/to/GLM-5.3-Flash-HYPERFLARE-GB10-TP2@gb10
+$ flare run $MODEL_PATH \
     --publisher-keys $MODEL_PATH/publisher.json \
     --rendezvous $HEAD_IP:$HEAD_PORT \
     --host $SERVER_IP \
@@ -133,10 +148,9 @@ $ flare run $MODEL_PATH/glm-5.3-flash-hyperflare-gb10-tp2.safetensors \
 
 Start the worker node:
 ```console
-$ export HEAD_IP=       # IP address of your head node
-$ export HEAD_PORT=     # which port to use for head-worker communication
-$ export MODEL_PATH=    # /path/to/GLM-5.3-Flash-HYPERFLARE-GB10-TP2
-$ flare run $MODEL_PATH/glm-5.3-flash-hyperflare-gb10-tp2.safetensors \
+$ export HEAD_IP=   # IP address of your head node
+$ export HEAD_PORT= # which port to use for head-worker communication
+$ flare run \
     --publisher-keys $MODEL_PATH/publisher.json \
     --rendezvous $HEAD_IP:$HEAD_PORT \
     --rank 1 \
@@ -171,7 +185,7 @@ If you want to export the hyperflare core by yourself, here are the prerequisite
 5. Working Nvidia driver (R580 or later) on all nodes.
 
 > [!WARNING]
-> TP=3 is likely not supported.
+> TP=3 is currently not supported.
 
 ### Build dependencies
 Install the following build dependencies:
@@ -190,14 +204,17 @@ If on Fedora:
 4. Convert the core into a packed form (optional).
 5. Use `flare` to serve the hyperflare core.
 
-### Obtain `ignition` and `flare`
+>[!IMPORTANT]
+>Since `hyperflare-inference@da03728`, the official recipes of Hyperflare and the Hyperflare core decoupled. It's now recommended to obtain `flare` and `ignition` separately.
+
+### Obtain `ignition`
 On all nodes:
 ```console
-$ git clone https://github.com/NVIDIA/hyperflare-inference
+$ git clone https://github.com/local-inference-lab/hyperflare-recipes
 $ cd hyperflare-inference
-$ # git checkout 1a53275 # in case a breaking change happens
-$ uv sync --locked --extra prepare --extra test
-$ cargo build --release --manifest-path flare-cli/Cargo.toml
+$ # git checkout 7b622e0 # in case a breaking change happens
+$ uv sync --locked --extra test
+$ .venv/bin/ignition export -h # check if `glm-5.3-flash` is available
 ```
 > [!NOTE]
 > `uv sync` will pull the CUDA toolkit and NCCL to the virtual environment, but the project will prioritize the host-native CUDA. `ignition` may work without a system-wide `nvcc`, but that has not been verified here.
@@ -205,8 +222,8 @@ $ cargo build --release --manifest-path flare-cli/Cargo.toml
 ### Export the core
 On all nodes:
 ```console
-$ pwd # make sure you are at the root of hyperflare source
-/path/to/hyperflare-inference
+$ pwd # make sure you are at the root of hyperflare-recipes source
+/path/to/hyperflare-recipes
 
 $ . .venv/bin/activate # activate the virtual environment
 ```
@@ -246,9 +263,8 @@ For a TP=4 (quad DGX Sparks) setup, pass `--ranks 4` instead of `--ranks 2`, and
 
 >[!NOTE]
 > 1. `ignition` will check the default huggingface download cache directory. If `ignition` isn't able to locate the checkpoints locally, it will download the checkpoints for you. If your checkpoints are saved in a customized location, replace `nvidia/GLM-5.3-Flash-FP4-Local` with `/path/to/the/model`.
-> 2. Hyperflare (as of `1a53275`) can only export from one specific version of GLM-5.3-Flash: [`nvidia/GLM-5.3-Flash-FP4-Local`](https://huggingface.co/nvidia/GLM-5.3-Flash-FP4-Local). That said, you cannot use checkpoints like `nvidia/GLM-5.3-Flash-NVFP4` and `RedHatAI/GLM-5.3-Flash-NVFP4`.
+> 2. `hyperflare-recipes` (as of `7b622e0`) can only export from two specific versions of GLM-5.3-Flash. That said, you cannot use arbitrary checkpoints like `RedHatAI/GLM-5.3-Flash-NVFP4` or `dealignai/GLM-5.3-Flash-UNCENSORED-NVFP4`.
 > 3. The export procedure can take a long time (about an hour for TP=2 setup).
-
 
 If you want finer control, refer to the full argument list:
 ```console
@@ -326,10 +342,12 @@ After the conversion, the generated `.safetensors` file will include everything 
 
 ### Serve
 
+Obtain `flare` first. Check the [previous section](#obtain-flare) for details.
+
 Before serving across all nodes, you need to make sure that the publisher identification `json` file is available on all nodes.
 
 If you did not sign your core:
-- During the `ignition export` process, `ignition` will generate the development key **on the head node only**. You need to manually copy the `development-publisher.json` to your worker node(s). The default location is `~/.config/flare`. After copying the file to all nodes, you do not need to specify `--publisher-keys` to `flare run`.
+- During the `ignition export` process, `ignition` will generate the development key **on the head node only**. You need to manually copy the `development-publisher.json` to your worker node(s). The default location is `~/.config/flare`. After copying the `json` file to all nodes, you do not need to specify `--publisher-keys` to `flare run`.
 
 If you signed your core:
 - Make sure to copy the `publisher.json` to your worker node(s).
@@ -377,7 +395,7 @@ When serving for the first time, `flare` will ask you if you trust the publisher
 If you want to publish your exported core, don't forget to include the `publisher.json` file in your repository.
 
 ### Caveats
-For a TP=2 setup, after `ignition export`, both the head and the worker node will have their export cache stored at `~/.cache/flare` by default. The head node will cache the whole model, while the worker node will cache roughly half the model (`rank-1` part). This is a good design, but it seems that the worker node `flare` does not know how to utilize `ignition` cache. No matter how I tried to execute `flare run` on my worker node, `flare` would always pull the `rank-1` part from the `rank-0` node, despite the existence of `ignition` cache.
+For a TP=2 setup, after `ignition export`, both the head and the worker node will have their export cache stored at `~/.cache/flare` by default. The head node will cache the whole model, while the worker node will cache roughly half the model (`rank-1` part). This is a good design, but it seems that the worker node `flare` does not know how to utilize `ignition` cache. No matter how I tried to execute `flare run` on my worker node, `flare` would always pull the `rank-1` part from the `rank-0` node, despite the existence of `ignition` cache. It will take some for `flare` to complete the "copying", but should not cost extra storage space, since the copied weights are essentially hard links to the export cache.
 
 Besides, when the exported core is not in packed form but in directory form, even if the entire package is stored at the same location on both nodes, `flare run /path/to/model` on worker node will still pull the `rank-1` part from the `rank-0` node. Even worse, if one specifies the model path, it seems that the worker node `flare` will assign a `MODEL@VERSION` to the pulled cache based on the finish time of head-to-worker copy, meaning that there will be a "version mismatch" and `flare` will refuse to serve. Hence, it's mentioned in the [Reproduction -> Serve](#serve-1) that one should drop the model path completely and avoid copying the package manually if the core is not packed.
 
