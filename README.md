@@ -37,6 +37,12 @@ If you are still interested after browsing that, here are some additional reason
 4. vLLM loads too slowly, especially during cold boots.
 5. You want to play with Hyperflare on your own, but its (AI-written) documentation is too confusing and lengthy to follow.
 
+## About Hyperflare
+
+Hyperflare (formerly known as Flare) is [NVIDIA's open-source inference runtime](https://github.com/NVIDIA/flare-local-inference)
+for local DGX and GPU systems. It is written in Rust and serves prepared, signed packages directly on the GPU using precompiled kernels and captured execution graphs, with no Python and no runtime compilation. It supports tensor-parallel serving across multiple GPUs or hosts through Orbit, verifies publisher signatures before loading, and exposes an OpenAI-compatible API. The same packages run from a container image or from the `flare` executable
+installed through the signed APT repository.
+
 ## How to serve
 
 If you just want to download this package and serve it, here are the prerequisites:
